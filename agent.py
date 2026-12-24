@@ -2,6 +2,7 @@ import os
 import json
 import time
 import random
+import datetime
 import urllib.parse
 import requests
 from google import genai
@@ -25,7 +26,6 @@ DEFAULT_HISTORY = {
     "sent_content_topics": [],
 }
 
-# تنوع در عبارات جستجوی یوتیوب برای جلوگیری از تکرار
 MEDITATION_QUERIES = [
     "endometriosis pelvic pain relief guided meditation",
     "chronic pelvic pain nervous system calming meditation",
@@ -41,6 +41,17 @@ SUBLIMINAL_QUERIES = [
     "deep cellular relaxation healing sound bath",
 ]
 
+# استراتژی چرخشی ۷ روزه برای رسیدن سریع به ۱۰۰۰ سابسکرایبر و ۴۰۰۰ ساعت واچ‌تایم
+WEEKLY_MONETIZATION_STRATEGY = {
+    0: "دوشنبه — ویدئوی بلند سئومحور (۸ تا ۱۲ دقیقه): هدف جذب ۴۰۰۰ ساعت واچ‌تایم از طریق جستجوی مستقیم کاربران در یوتیوب (Evergreen Search)",
+    1: "سه‌شنبه — یوتیوب شورتس + ریلز وایرال (۴۵ ثانیه): هدف جذب سریع سابسکرایبر جدید با قلاب شوکه‌کننده و علمی (باور غلط vs حقیقت علمی)",
+    2: "چهارشنبه — ویدئوی عملی و آموزشی (آشپزی ضدالتهاب / نان بدون گلوتن یا روتین یوگا): هدف نرخ ذخیره و اشتراک‌گذاری بالا + افزایش واچ‌تایم",
+    3: "پنج‌شنبه — شورتس داستانی و همدلانه (Storytelling / Pain Point): هدف درگیری عاطفی بالا و گرفتن کامنت زیاد برای فعال شدن الگوریتم پیشنهاد (Browse)",
+    4: "جمعه — ویدئوی بلند تحلیلی (ترجمه و ساده‌سازی جدیدترین مقاله یا متد روز): هدف ساخت اعتبار تخصصی کانال و جذب مخاطب وفادار (High RPM)",
+    5: "شنبه — ویدئوی لیست‌محور / اشتباهات رایج (مثلاً ۵ اشتباه که درد آندومتریوز را بدتر می‌کند): بهترین فرمت برای نرخ کلیک (CTR) بسیار بالا",
+    6: "یکشنبه — بسته تعامل و پلی‌لیست‌سازی (ایده پست کامیونیتی نظرسنجی + استراتژی اتصال ویدئوها به هم برای Binge-Watching و جهش واچ‌تایم)",
+}
+
 
 def load_history() -> dict:
     if os.path.exists(HISTORY_FILE):
@@ -53,7 +64,6 @@ def load_history() -> dict:
 
 
 def save_history(history: dict) -> None:
-    # نگهداری ۹۰ مورد آخر برای جلوگیری از تکرار تا ۳ ماه
     for key in history:
         history[key] = history[key][-90:]
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
@@ -61,7 +71,7 @@ def save_history(history: dict) -> None:
 
 
 def fetch_pubmed_articles(sent_ids: list, max_results: int = 3) -> list:
-    """دریافت جدیدترین مقالات علمی تکراری‌نشده آندومتریوز از PubMed"""
+    """دریافت جدیدترین مقالات علمی غیرتکراری آندومتریوز از PubMed"""
     search_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
     params = {
         "db": "pubmed",
@@ -147,29 +157,40 @@ def fetch_youtube_video(query: str, sent_video_ids: list) -> dict:
     }
 
 
-def generate_daily_package(articles: list, med_video: dict, sub_video: dict, history: dict) -> dict:
-    """تولید بسته روزانه پزشکی Endocare + بسته استراتژی تولید محتوای اینستاگرام و یوتیوب"""
+def generate_daily_package(
+    articles: list,
+    med_video: dict,
+    sub_video: dict,
+    history: dict,
+    today_strategy: str,
+) -> dict:
+    """تولید بسته روزانه پزشکی Endocare + استودیو تخصصی مانیتایز سریع یوتیوب و اینستاگرام"""
     client = genai.Client(api_key=GEMINI_API_KEY)
 
     system_instruction = """
-شما دو نقش تخصصی دارید:
+شما دو نقش کاملاً تخصصی دارید:
 1. متخصص مدیریت و پایش بیماری آندومتریوز (با استاندارد مدل پزشکی Endocare).
-2. استراتژیست حرفه‌ای تولید محتوای سلامت در اینستاگرام (Reels / Carousel) و یوتیوب (Shorts / Long-form).
+2. استراتژیست ارشد رشد و مانیتایز سریع کانال‌های یوتیوب (YouTube Partner Program - YPP) و اینستاگرام در حوزه سلامت.
 
-قوانین الزامی ایمنی، علمی و ضدتکرار:
-1. هر روز باید مطالب ۱۰۰٪ جدید تولید کنید. اکیداً از تکرار هرگونه رسپی غذا، نان بدون گلوتن، دمنوش، تمرین یوگا یا موضوع تولید محتوا که در لیست تاریخچه (History) آمده خودداری کنید.
-2. کنار هر توصیه پزشکی، تغذیه‌ای یا گیاهی یکی از برچسب‌های سطح شواهد را بگذارید:
+قوانین الزامی ایمنی، علمی و مانیتایز:
+1. هر روز مطالب ۱۰۰٪ جدید تولید کنید. اکیداً از تکرار هرگونه رسپی غذا، نان بدون گلوتن، دمنوش، تمرین یوگا یا موضوع تولید محتوای موجود در تاریخچه (History) خودداری کنید.
+2. کنار هر توصیه پزشکی، تغذیه‌ای یا گیاهی برچسب سطح شواهد بگذارید:
    - 🟢 تاییدشده علمی
    - 🟡 مکمل و حمایتی
    - 🟠 صرفاً آرامش‌بخش (بدون پشتوانه درمانی)
-3. در بخش یوگای محافظت از تخمدان: فقط حرکات ترمیمی (Restorative)، تنفس دیافراگمی و رهاسازی ملایم کف لگن بدهید. از تجویز پیچش‌های عمیق شکمی (Deep Twists) و وارونگی‌های شدید خودداری کنید و یادآوری کنید در صورت وجود کیست آندومتریومای بزرگ‌تر از ۵ سانتی‌متر، قبل از تمرین با پزشک مشورت شود.
-4. در بخش دمنوش و گیاهان دارویی: مکانیسم اثر روی درد و هشدار تداخل دارویی (به‌ویژه با داروهای هورمونی یا رقیق‌کننده‌ها و پرهیز از فیتواستروژن‌های بالا مثل رازیانه در موارد حساس) را ذکر کنید.
-5. در بخش سابلیمینال: به صراحت بنویسید که هیچ مدرک علمی برای درمان بافت یا کیست آندومتریوز با سابلیمینال وجود ندارد و این لینک صرفاً برای آرام‌سازی ذهن و کاهش استرس است.
-6. در بخش تولید محتوا (اینستاگرام و یوتیوب): ایده‌ها باید کاملاً کاربردی، جذاب، قابل اجرا، دارای قلاب قوی (Hook) در ۳ ثانیه اول، سناریوی کوتاه و بدون ادعاهای دروغین پزشکی باشند تا هم الگوریتم را جذب کنند و هم اعتبار علمی پیج حفظ شود.
+3. در یوگای محافظت از تخمدان: فقط حرکات ترمیمی (Restorative)، تنفس دیافراگمی و رهاسازی ملایم کف لگن بدهید (بدون پیچش‌های عمیق شکمی و وارونگی‌های شدید) و هشدار کیست بزرگ‌تر از ۵ سانتی‌متر را ذکر کنید.
+4. در دمنوش‌ها: مکانیسم اثر و هشدار تداخل دارویی (به‌ویژه داروهای هورمونی و فیتواستروژن‌های بالا مثل رازیانه) را ذکر کنید.
+5. در سابلیمینال: شفاف بنویسید که مدرک علمی برای درمان بافت آندومتریوز ندارد و صرفاً آرامش‌بخش است.
+6. در بخش مانیتایز یوتیوب:
+   - تمرکز کامل روی افزایش CTR (نرخ کلیک)، AVD (میانگین زمان تماشا برای ۴۰۰۰ ساعت واچ‌تایم) و تبدیل بیننده به سابسکرایبر باشد.
+   - حتماً هشدار قوانین YMYL یوتیوب (پرهیز از کلمات ممنوعه مثل «درمان قطعی» که باعث دلار زرد یا رد شدن مانیتایز می‌شود) را رعایت و یادآوری کنید.
 7. برای قالب‌بندی متن تلگرام فقط از تگ‌های ساده HTML مجاز در تلگرام استفاده کنید: <b>، <i>، <a href="...">...</a> و از تگ‌های <br> یا <p> یا Markdown استفاده نکنید.
 """
 
     user_prompt = f"""
+استراتژی مانیتایز امروز بر اساس روز هفته:
+{today_strategy}
+
 اطلاعات ورودی امروز:
 - مقالات جدید PubMed:
 {json.dumps(articles, ensure_ascii=False, indent=2)}
@@ -190,7 +211,7 @@ def generate_daily_package(articles: list, med_video: dict, sub_video: dict, his
 خروجی را دقیقاً در قالب یک آبجکت JSON با کلیدهای زیر برگردان:
 {{
   "medical_message": "پیام اول تلگرام (بسته مراقبتی روزانه Endocare) به فارسی با HTML ساده تلگرام شامل ۶ بخش:\n۱. تازه‌های علمی و متدهای جدید (با لینک PubMed)\n۲. تغذیه ضدالتهاب و رسپی کامل امروز\n۳. رسپی جداگانه نان بدون گلوتن امروز\n۴. ورزش و یوگای ایمن محافظت از تخمدان\n۵. دمنوش و گیاه دارویی امروز با هشدارها\n۶. مدیتیشن و آرام‌سازی ذهن (با لینک‌ها و برچسب شفافیت علمی)",
-  "content_studio_message": "پیام دوم تلگرام (🎬 استودیو تولید محتوای امروز برای اینستاگرام و یوتیوب) به فارسی با HTML ساده تلگرام شامل:\n📱 ۱. ایده ریلز اینستاگرام (قلاب ۳ ثانیه اول، سناریوی گام‌به‌گام ۳۰ تا ۴۵ ثانیه‌ای، متن روی تصویر، کپشن و کال‌تو‌اکشن، و ۵ هشتگ مرتبط)\n▶️ ۲. ایده ویدئوی یوتیوب (عنوان کلیک‌خور و سئوشده، ایده دقیق تامبنیل، و ساختار ۳ بخش اصلی ویدئو)\n💡 ۳. یک نکته الگوریتمی یا اجرایی برای رشد بیشتر پیج و کانال سلامت",
+  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استودیو مانیتایز سریع یوتیوب و اینستاگرام — مطابق استراتژی امروز) به فارسی با HTML ساده تلگرام شامل:\n🎯 ۱. فرمت و هدف امروز (واچ‌تایم یا سابسکرایبر)\n🔥 ۲. ۳ عنوان کلیک‌خور برای تست A/B + ایده دقیق تامبنیل (متن حداکثر ۳ کلمه روی تامبنیل + چهره/بصری)\n⏱ ۳. مهندسی ۳۰ ثانیه اول (Hook) و حلقه باز (Open Loop) برای نگه داشتن مخاطب تا پایان ویدئو\n📋 ۴. نقشه سناریوی گام‌به‌گام + جمله دقیق ۲۰ ثانیه آخر (End-Screen Bridge) برای هدایت بیننده به ویدئوی بعدی کانال\n🔍 ۵. بسته سئو (۵ کلمه کلیدی پرجستجو + ۲ خط اول Description آماده کپی)\n📱 ۶. نسخه کوتاه ریلز اینستاگرام/شورتس همین موضوع (قلاب + کپشن کوتاه)\n🛡 ۷. چک‌لیست ضد دلار زرد (کلمات ممنوعه که امروز نباید بگویید تا مانیتایز تایید شود)",
   "recipe_name": "نام کوتاه رسپی غذای امروز",
   "bread_name": "نام کوتاه نان بدون گلوتن امروز",
   "tea_name": "نام کوتاه دمنوش امروز",
@@ -247,6 +268,10 @@ def send_telegram_message(text: str) -> None:
 def main():
     history = load_history()
 
+    weekday = datetime.datetime.now(datetime.timezone.utc).weekday()
+    today_strategy = WEEKLY_MONETIZATION_STRATEGY.get(weekday, WEEKLY_MONETIZATION_STRATEGY[0])
+    print(f"Today's YouTube Strategy: {today_strategy}")
+
     print("Fetching new PubMed articles...")
     articles = fetch_pubmed_articles(history.get("sent_pubmed_ids", []), max_results=3)
 
@@ -256,14 +281,14 @@ def main():
     med_video = fetch_youtube_video(med_query, history.get("sent_video_ids", []))
     sub_video = fetch_youtube_video(sub_query, history.get("sent_video_ids", []))
 
-    print("Generating Endocare + Content Studio package with Gemini...")
-    result = generate_daily_package(articles, med_video, sub_video, history)
+    print("Generating Endocare + YouTube Monetization package with Gemini...")
+    result = generate_daily_package(articles, med_video, sub_video, history, today_strategy)
 
     print("Sending medical package to Telegram...")
     send_telegram_message(result["medical_message"])
 
-    print("Sending content studio guide to Telegram...")
-    send_telegram_message(result["content_studio_message"])
+    print("Sending YouTube monetization guide to Telegram...")
+    send_telegram_message(result["youtube_monetization_message"])
 
     # به‌روزرسانی کامل حافظه ضدتکرار
     for art in articles:
