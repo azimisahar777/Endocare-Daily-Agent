@@ -32,9 +32,9 @@ jobs:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: python agent.py
 
-      - name: Update history
+      - name: Update history and archive
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "Endocare Bot"
-          git add history.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Update daily history" && git push)
+          git add history.json content_bank.md
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update daily history and content bank" && git push)
