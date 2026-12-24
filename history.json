@@ -1,9 +1,24 @@
 {
-  "sent_pubmed_ids": [],
-  "sent_recipes": [],
-  "sent_breads": [],
-  "sent_teas": [],
-  "sent_yoga": [],
+  "sent_pubmed_ids": [
+    "43165265",
+    "43217106",
+    "42971831"
+  ],
+  "sent_recipes": [
+    "خوراک کینوآ و کدوحلوایی بریان"
+  ],
+  "sent_breads": [
+    "نان دانه کتان و آرد بادام"
+  ],
+  "sent_teas": [
+    "دمنوش بابونه و گل‌گاوزبان"
+  ],
+  "sent_yoga": [
+    "حالت کودک ترمیمی با بالشتک"
+  ],
   "sent_video_ids": [],
-  "sent_content_topics": []
+  "sent_content_topics": [
+    "چرا پزشک‌ها درد آندومتریوز رو جدی نمی‌گیرن؟"
+  ],
+  "sent_reddit_ids": []
 }
