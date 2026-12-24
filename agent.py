@@ -5,6 +5,7 @@ import time
 import random
 import datetime
 import urllib.parse
+import xml.etree.ElementTree as ET
 import requests
 from google import genai
 from google.genai import types
@@ -59,29 +60,20 @@ def clean_telegram_html(text: str) -> str:
     """تبدیل و پاک‌سازی تگ‌های HTML غیرمجاز تلگرام برای نمایش تمیز و خوانا"""
     if not text:
         return ""
-    # تبدیل تگ‌های شکست خط و پاراگراف به خط جدید واقعی
     text = re.sub(r"(?i)<br\s*/?>", "\n", text)
     text = re.sub(r"(?i)</p>\s*<p[^>]*>", "\n\n", text)
     text = re.sub(r"(?i)</?p[^>]*>", "\n", text)
     text = re.sub(r"(?i)</?div[^>]*>", "\n", text)
-
-    # تبدیل تگ‌های لیست به بولت‌پوینت
     text = re.sub(r"(?i)<li[^>]*>", "\n• ", text)
     text = re.sub(r"(?i)</li>", "", text)
     text = re.sub(r"(?i)</?[uo]l[^>]*>", "\n", text)
-
-    # تبدیل تگ‌های معادل بولد و ایتالیک
     text = re.sub(r"(?i)<strong[^>]*>", "<b>", text)
     text = re.sub(r"(?i)</strong>", "</b>", text)
     text = re.sub(r"(?i)<em[^>]*>", "<i>", text)
     text = re.sub(r"(?i)</em>", "</i>", text)
     text = re.sub(r"(?i)<h[1-6][^>]*>", "\n<b>", text)
     text = re.sub(r"(?i)</h[1-6]>", "</b>\n", text)
-
-    # حذف هر تگ HTML دیگری غیر از تگ‌های مجاز تلگرام (b, i, u, s, code, pre, a)
     text = re.sub(r"(?i)<(?!/?(?:b|i|u|s|code|pre)\b|/?a\b)[^>]+>", "", text)
-
-    # حذف خطوط خالی بیش از حد
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
@@ -116,7 +108,6 @@ def check_telegram_pain_override() -> str:
 
 
 def determine_smart_status() -> dict:
-    """تعیین خودکار وضعیت روز بر اساس پیام تلگرام"""
     mode = check_telegram_pain_override()
     if mode == "flare_up":
         return {
@@ -154,11 +145,12 @@ def save_history(history: dict) -> None:
         json.dump(history, f, ensure_ascii=False, indent=2)
 
 
-def fetch_pubmed_articles(sent_ids: list, max_results: int = 3) -> list:
+def fetch_pubmed_articles(sent_ids: list, max_results: int = 2) -> list:
+    """دریافت جدیدترین مقالات آندومتریوز به همراه متن کامل چکیده (Abstract) از PubMed"""
     search_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
     params = {
         "db": "pubmed",
-        "term": "endometriosis[Title/Abstract]",
+        "term": "endometriosis[Title/Abstract] AND hasabstract[text]",
         "retmax": 40,
         "sort": "pub_date",
         "retmode": "json",
@@ -171,25 +163,39 @@ def fetch_pubmed_articles(sent_ids: list, max_results: int = 3) -> list:
         if not new_ids:
             return []
 
-        summary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
-        sum_resp = requests.get(
-            summary_url,
-            params={"db": "pubmed", "id": ",".join(new_ids), "retmode": "json"},
-            timeout=20,
+        # دریافت متن کامل چکیده از طریق efetch XML
+        fetch_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+        fetch_resp = requests.get(
+            fetch_url,
+            params={"db": "pubmed", "id": ",".join(new_ids), "retmode": "xml"},
+            timeout=25,
         )
-        sum_resp.raise_for_status()
-        result_data = sum_resp.json().get("result", {})
+        fetch_resp.raise_for_status()
+        root = ET.fromstring(fetch_resp.content)
 
         articles = []
-        for pid in new_ids:
-            item = result_data.get(pid, {})
-            if item:
+        for art_elem in root.findall(".//PubmedArticle"):
+            pmid = art_elem.findtext(".//MedlineCitation/PMID", default="")
+            title = "".join(art_elem.find(".//ArticleTitle").itertext()) if art_elem.find(".//ArticleTitle") is not None else ""
+            journal = art_elem.findtext(".//Journal/Title", default="")
+            year = art_elem.findtext(".//Journal/JournalIssue/PubDate/Year", default="")
+
+            abstract_parts = []
+            for ab in art_elem.findall(".//Abstract/AbstractText"):
+                label = ab.attrib.get("Label", "")
+                text = "".join(ab.itertext()).strip()
+                if text:
+                    abstract_parts.append(f"{label}: {text}" if label else text)
+            abstract_text = "\n".join(abstract_parts)[:2500]
+
+            if pmid:
                 articles.append({
-                    "id": pid,
-                    "title": item.get("title", ""),
-                    "source": item.get("source", ""),
-                    "pubdate": item.get("pubdate", ""),
-                    "url": f"https://pubmed.ncbi.nlm.nih.gov/{pid}/",
+                    "id": pmid,
+                    "title": title.strip(),
+                    "journal": journal.strip(),
+                    "year": year.strip(),
+                    "abstract": abstract_text,
+                    "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
                 })
         return articles
     except Exception as e:
@@ -199,7 +205,7 @@ def fetch_pubmed_articles(sent_ids: list, max_results: int = 3) -> list:
 
 def fetch_reddit_pain_points(sent_reddit_ids: list, max_results: int = 3) -> list:
     subreddits = ["Endo", "endometriosis"]
-    headers = {"User-Agent": "EndocareDailyAgent/2.3 (Educational Health Research Bot)"}
+    headers = {"User-Agent": "EndocareDailyAgent/2.4 (Educational Health Research Bot)"}
     posts = []
 
     for sub in subreddits:
@@ -269,6 +275,52 @@ def fetch_youtube_video(query: str, sent_video_ids: list) -> dict:
     }
 
 
+def fetch_yoga_pose_image(yoga_english_name: str, yoga_image_prompt: str) -> bytes | None:
+    """دریافت تصویر حرکت یوگا از Wikimedia Commons (رایگان) یا تولید تصویر آموزشی در صورت نبودن"""
+    headers = {"User-Agent": "EndocareDailyAgent/2.4 (Health Educational Bot)"}
+
+    # ۱. جستجوی تصویر واقعی و آموزشی در Wikimedia Commons
+    try:
+        wiki_url = "https://commons.wikimedia.org/w/api.php"
+        params = {
+            "action": "query",
+            "generator": "search",
+            "gsrsearch": f"{yoga_english_name} yoga pose",
+            "gsrnamespace": 6,
+            "gsrlimit": 5,
+            "prop": "imageinfo",
+            "iiprop": "url|mime",
+            "iiurlwidth": 900,
+            "format": "json",
+        }
+        resp = requests.get(wiki_url, params=params, headers=headers, timeout=15)
+        if resp.ok:
+            pages = resp.json().get("query", {}).get("pages", {})
+            for page in pages.values():
+                info = page.get("imageinfo", [{}])[0]
+                mime = info.get("mime", "")
+                img_url = info.get("thumburl") or info.get("url")
+                if img_url and mime in ("image/jpeg", "image/png"):
+                    img_resp = requests.get(img_url, headers=headers, timeout=20)
+                    if img_resp.ok and len(img_resp.content) > 5000:
+                        return img_resp.content
+    except Exception as e:
+        print(f"Wikimedia yoga image error: {e}")
+
+    # ۲. روش جایگزین رایگان: تولید تصویر آموزشی تمیز و مینیمال
+    try:
+        prompt = yoga_image_prompt or f"clean minimalist flat vector medical illustration of a woman doing {yoga_english_name} restorative yoga pose on a yoga mat, calm soft pastel colors, educational diagram, white background"
+        encoded = urllib.parse.quote(prompt)
+        gen_url = f"https://image.pollinations.ai/prompt/{encoded}?width=800&height=600&nologo=true"
+        gen_resp = requests.get(gen_url, timeout=35)
+        if gen_resp.ok and "image" in gen_resp.headers.get("Content-Type", ""):
+            return gen_resp.content
+    except Exception as e:
+        print(f"Fallback yoga image generation error: {e}")
+
+    return None
+
+
 def generate_daily_package(
     articles: list,
     reddit_posts: list,
@@ -282,7 +334,7 @@ def generate_daily_package(
     client = genai.Client(api_key=GEMINI_API_KEY)
 
     friday_json_field = (
-        '"friday_bonus_message": "پیام سوم تلگرام (📦 بسته ویژه جمعه: لیست خرید هفتگی + برنامه ضبط یکجای یوتیوب) با خط‌بندی تمیز و بولت‌پوینت",'
+        '"friday_bonus_message": "پیام ویژه جمعه: لیست خرید هفتگی + برنامه ضبط یکجای یوتیوب با خط‌بندی تمیز",'
         if is_friday
         else '"friday_bonus_message": "",'
     )
@@ -296,19 +348,18 @@ def generate_daily_package(
 {smart_status["instruction"]}
 
 قوانین الزامی نگارش و زیبایی متن در تلگرام (بسیار مهم):
-- برای رفتن به خط جدید فقط از کاراکتر \\n استفاده کنید. اکیداً از <br> یا <p> استفاده نکنید.
-- بین هر بخش یک خط جداکننده کوتاه (━━━━━━━━━━) و فاصله خالی بگذارید تا متن در موبایل بسیار خوانا و شیک باشد.
-- فقط از این تگ‌های HTML استفاده کنید: <b>...</b> برای تیترها، <i>...</i> برای هشدارها، <code>...</code> برای پرامپت‌های انگلیسی (تا با یک کلیک کپی شوند)، و <a href="URL">متن لینک</a> برای لینک‌ها.
-- لینک مقالات PubMed را فقط و فقط در بخش ۱ (تازه‌های علمی) قرار دهید و هرگز لینک مقاله را روی رسپی غذا، نان، یوگا یا دمنوش نگذارید.
+- برای رفتن به خط جدید فقط از \\n استفاده کنید. اکیداً از <br> یا <p> استفاده نکنید.
+- بین هر بخش یک خط جداکننده کوتاه (━━━━━━━━━━) بگذارید.
+- فقط از این تگ‌های HTML استفاده کنید: <b>...</b>، <i>...</i>، <code>...</code> و <a href="URL">متن</a>.
+- لینک مقالات PubMed را فقط در بخش ۱ (تازه‌های علمی) قرار دهید.
 
-قوانین الزامی ایمنی، علمی و مانیتایز:
-1. در ابتدای پیام اول، وضعیت امروز ({smart_status["label"]}) را نمایش دهید و یادآوری کوتاه کنید که هر زمان درد داشتند کلمه «درد» را در همین چت بفرستند.
+قوانین الزامی علمی و محتوایی:
+1. در بخش ۱ (تازه‌های علمی): بر اساس متن چکیده (Abstract) واقعی مقالات PubMed، یک **ترجمه و چکیده فارسی دقیق و خوانا** شامل «هدف پژوهش»، «یافته‌های کلیدی» و «کاربرد عملی برای بیمار» بنویسید.
 2. هر روز مطالب ۱۰۰٪ جدید تولید کنید و هیچ موردی از تاریخچه تکرار نشود.
 3. کنار هر بخش برچسب سطح شواهد بگذارید: 🟢 تاییدشده علمی | 🟡 مکمل و حمایتی | 🟠 صرفاً آرامش‌بخش.
-4. در یوگا فقط حرکات ترمیمی (Restorative) و تنفس دیافراگمی بدهید و هشدار کیست بزرگ‌تر از ۵ سانتی‌متر را ذکر کنید.
+4. در یوگا فقط حرکات ترمیمی (Restorative) و تنفس دیافراگمی بدهید و نام دقیق انگلیسی حرکت یوگا (مثلاً Balasana یا Supta Baddha Konasana یا Viparita Karani) را در فیلد جداگانه برگردانید تا عکس آن ارسال شود.
 5. در دمنوش‌ها مکانیسم اثر و هشدار تداخل دارویی و فیتواستروژن‌ها را ذکر کنید.
 6. در سابلیمینال شفاف بنویسید مدرک علمی درمانی ندارد و صرفاً آرامش‌بخش است.
-7. در بخش مانیتایز یوتیوب از دغدغه‌های واقعی بیماران در Reddit استفاده کنید، پرامپت انگلیسی تامبنیل و B-Roll را داخل تگ <code> قرار دهید و چک‌لیست ضد دلار زرد (YMYL) را درج کنید.
 """
 
     user_prompt = f"""
@@ -318,7 +369,7 @@ def generate_daily_package(
 دغدغه‌ها و سوالات داغ امروز بیماران در Reddit:
 {json.dumps(reddit_posts, ensure_ascii=False, indent=2)}
 
-مقالات جدید PubMed:
+مقالات جدید PubMed به همراه متن چکیده (Abstract):
 {json.dumps(articles, ensure_ascii=False, indent=2)}
 
 ویدئوی مدیتیشن پیشنهادی:
@@ -336,8 +387,11 @@ def generate_daily_package(
 
 خروجی را دقیقاً در قالب یک آبجکت JSON با کلیدهای زیر برگردان:
 {{
-  "medical_message": "پیام اول تلگرام (بسته مراقبتی روزانه Endocare) با چیدمان بسیار تمیز، ایموجی، بولت‌پوینت (•) و خط جداکننده شامل ۶ بخش: ۱. تازه‌های علمی و متدهای جدید (با لینک PubMed)، ۲. تغذیه ضدالتهاب و رسپی کامل، ۳. نان بدون گلوتن امروز، ۴. ورزش و یوگای ایمن، ۵. دمنوش و گیاه دارویی با هشدارها، ۶. مدیتیشن و آرام‌سازی ذهن (با لینک یوتیوب)",
-  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استودیو مانیتایز سریع یوتیوب و اینستاگرام) با چیدمان بسیار تمیز و خوانا شامل:\n🎯 ۱. فرمت و هدف امروز\n🔥 ۲. ۳ عنوان کلیک‌خور (تست A/B) + ایده تامبنیل\n⏱ ۳. مهندسی ۳۰ ثانیه اول (Hook) و حلقه باز (Open Loop)\n📋 ۴. نقشه سناریو + جمله ۲۰ ثانیه آخر (End-Screen Bridge)\n🔍 ۵. بسته سئو (۵ کلمه کلیدی + ۲ خط اول Description)\n🎨 ۶. پرامپت انگلیسی آماده کپی (داخل تگ <code>) برای تامبنیل و B-Roll\n📱 ۷. نسخه کوتاه ریلز/شورتس + 🛡 چک‌لیست ضد دلار زرد (YMYL)",
+  "medical_message": "پیام اول تلگرام (بسته مراقبتی روزانه Endocare) با چیدمان تمیز شامل ۶ بخش:\n۱. تازه‌های علمی (ترجمه و چکیده فارسی دقیق از Abstract مقالات امروز شامل هدف، یافته‌ها و نتیجه کاربردی + لینک PubMed)\n۲. تغذیه ضدالتهاب و رسپی کامل\n۳. نان بدون گلوتن امروز\n۴. ورزش و یوگای ایمن محافظت از تخمدان (توضیح کامل + هشدار کیست > ۵ سانت)\n۵. دمنوش و گیاه دارویی با هشدارها\n۶. مدیتیشن و آرام‌سازی ذهن (با لینک یوتیوب)",
+  "yoga_caption": "کپشن کوتاه و خوانا به فارسی (حداکثر ۶۰۰ کاراکتر) برای عکس حرکت یوگای امروز شامل نام فارسی و انگلیسی حرکت، ۳ گام کوتاه اجرا و هشدار ایمنی تخمدان",
+  "yoga_english_name": "نام استاندارد انگلیسی حرکت یوگای امروز برای جستجوی عکس (مثلاً Supta Baddha Konasana یا Balasana یا Viparita Karani)",
+  "yoga_image_prompt": "پرامپت انگلیسی کوتاه برای تصویر آموزشی مینیمال همین حرکت یوگا",
+  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استودیو مانیتایز سریع یوتیوب و اینستاگرام) شامل: ۱. فرمت و هدف امروز، ۲. ۳ عنوان کلیک‌خور + ایده تامبنیل، ۳. مهندسی ۳۰ ثانیه اول و حلقه باز، ۴. نقشه سناریو + جمله ۲۰ ثانیه آخر، ۵. بسته سئو، ۶. پرامپت انگلیسی آماده کپی داخل تگ <code>، ۷. نسخه ریلز/شورتس + چک‌لیست ضد دلار زرد (YMYL)",
   {friday_json_field}
   "recipe_name": "نام کوتاه رسپی غذای امروز",
   "bread_name": "نام کوتاه نان بدون گلوتن امروز",
@@ -370,7 +424,7 @@ def append_to_archive(date_str: str, result: dict, status_label: str) -> None:
         f"- **غذای ضدالتهاب:** {result.get('recipe_name', '-')}\n"
         f"- **نان بدون گلوتن:** {result.get('bread_name', '-')}\n"
         f"- **دمنوش:** {result.get('tea_name', '-')}\n"
-        f"- **یوگا:** {result.get('yoga_name', '-')}\n"
+        f"- **یوگا:** {result.get('yoga_name', '-')} ({result.get('yoga_english_name', '-')})\n"
         f"- **موضوع یوتیوب/اینستاگرام:** {result.get('content_topic', '-')}\n\n"
         f"---\n\n"
     )
@@ -381,10 +435,7 @@ def append_to_archive(date_str: str, result: dict, status_label: str) -> None:
 def send_telegram_message(text: str) -> None:
     if not text or not text.strip():
         return
-
-    # پاک‌سازی قطعی تگ‌های غیرمجاز مثل <br> قبل از ارسال
     text = clean_telegram_html(text)
-
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     max_len = 3900
     chunks = []
@@ -410,12 +461,33 @@ def send_telegram_message(text: str) -> None:
         resp = requests.post(url, json=payload, timeout=20)
         if not resp.ok:
             print(f"Telegram HTML error ({resp.text}), retrying with stripped tags...")
-            plain = re.sub(r"<[^>]+>", "", chunk)
-            payload["text"] = plain
+            payload["text"] = re.sub(r"<[^>]+>", "", chunk)
             payload.pop("parse_mode")
             resp = requests.post(url, json=payload, timeout=20)
             resp.raise_for_status()
         time.sleep(1)
+
+
+def send_telegram_photo(image_bytes: bytes, caption: str) -> None:
+    """ارسال عکس حرکت یوگا با کپشن فارسی به تلگرام"""
+    if not image_bytes:
+        return
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
+    clean_caption = clean_telegram_html(caption)[:1000]
+    files = {"photo": ("yoga_pose.jpg", image_bytes, "image/jpeg")}
+    data = {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "caption": clean_caption,
+        "parse_mode": "HTML",
+    }
+    resp = requests.post(url, data=data, files=files, timeout=25)
+    if not resp.ok:
+        print(f"Telegram photo HTML error ({resp.text}), retrying plain caption...")
+        data["caption"] = re.sub(r"<[^>]+>", "", clean_caption)
+        data.pop("parse_mode")
+        resp = requests.post(url, data=data, files=files, timeout=25)
+        resp.raise_for_status()
+    time.sleep(1)
 
 
 def main():
@@ -430,8 +502,8 @@ def main():
     smart_status = determine_smart_status()
     print(f"Date: {date_str} | Status: {smart_status['label']} | Friday Bonus: {is_friday}")
 
-    print("Fetching PubMed articles...")
-    articles = fetch_pubmed_articles(history.get("sent_pubmed_ids", []), max_results=3)
+    print("Fetching PubMed articles with full abstracts...")
+    articles = fetch_pubmed_articles(history.get("sent_pubmed_ids", []), max_results=2)
 
     print("Fetching Reddit patient pain points...")
     reddit_posts = fetch_reddit_pain_points(history.get("sent_reddit_ids", []), max_results=3)
@@ -452,8 +524,19 @@ def main():
         is_friday=is_friday,
     )
 
-    print("Sending messages to Telegram...")
+    print("Sending medical package to Telegram...")
     send_telegram_message(result["medical_message"])
+
+    # دریافت و ارسال عکس حرکت یوگای امروز
+    yoga_eng = result.get("yoga_english_name", "Balasana")
+    yoga_prompt = result.get("yoga_image_prompt", "")
+    print(f"Fetching yoga pose image for: {yoga_eng}...")
+    yoga_img = fetch_yoga_pose_image(yoga_eng, yoga_prompt)
+    if yoga_img:
+        print("Sending yoga pose photo to Telegram...")
+        send_telegram_photo(yoga_img, result.get("yoga_caption", f"🧘‍♀️ حرکت یوگای امروز: {result.get('yoga_name', yoga_eng)}"))
+
+    print("Sending YouTube monetization studio to Telegram...")
     send_telegram_message(result["youtube_monetization_message"])
 
     if is_friday and result.get("friday_bonus_message"):
@@ -483,7 +566,7 @@ def main():
 
     save_history(history)
     append_to_archive(date_str, result, smart_status["label"])
-    print("Done! All messages sent, history and content_bank.md updated.")
+    print("Done! All messages, yoga photo, history, and content_bank.md updated.")
 
 
 if __name__ == "__main__":
