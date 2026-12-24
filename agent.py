@@ -165,7 +165,7 @@ def generate_daily_package(articles: list, med_video: dict, sub_video: dict, his
 """
 
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=user_prompt,
         config=types.GenerateContentConfig(
             system_instruction=system_instruction,
