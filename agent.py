@@ -15,7 +15,6 @@ TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 YOUTUBE_API_KEY = os.environ.get("YOUTUBE_API_KEY", "").strip()
 
 HISTORY_FILE = "history.json"
-CONFIG_FILE = "config.json"
 ARCHIVE_FILE = "content_bank.md"
 
 DEFAULT_HISTORY = {
@@ -55,14 +54,55 @@ WEEKLY_MONETIZATION_STRATEGY = {
 }
 
 
-def load_config() -> dict:
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            print(f"Config load error: {e}")
-    return {"flare_up_mode": False}
+def check_telegram_pain_override() -> str:
+    """بررسی خودکار آخرین پیام کاربر در تلگرام در ۲۴ ساعت گذشته"""
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getUpdates"
+    try:
+        resp = requests.get(url, params={"limit": 20}, timeout=15)
+        if not resp.ok:
+            return "normal"
+        updates = resp.json().get("result", [])
+        now_ts = time.time()
+        for upd in reversed(updates):
+            msg = upd.get("message", {})
+            chat_id = str(msg.get("chat", {}).get("id", ""))
+            msg_date = msg.get("date", 0)
+            text = (msg.get("text") or "").strip().lower()
+
+            if chat_id != str(TELEGRAM_CHAT_ID):
+                continue
+            if now_ts - msg_date > 86400:
+                continue
+
+            if any(k in text for k in ["/pain", "درد", "پریود", "عود", "flare"]):
+                return "flare_up"
+            if any(k in text for k in ["/ok", "خوبم", "عادی", "normal"]):
+                return "normal"
+    except Exception as e:
+        print(f"Telegram getUpdates error: {e}")
+    return "normal"
+
+
+def determine_smart_status() -> dict:
+    """تعیین خودکار وضعیت روز بر اساس پیام تلگرام (بدون نیاز به تاریخ)"""
+    mode = check_telegram_pain_override()
+    if mode == "flare_up":
+        return {
+            "mode": "flare_up",
+            "label": "🔴 حالت عود درد (Flare-up Mode)",
+            "instruction": (
+                "⚠️ کاربر در ۲۴ ساعت گذشته اعلام درد کرده است (FLARE-UP MODE). "
+                "رسپی غذا حتماً بسیار سبک و ۱۰ دقیقه‌ای باشد، یوگا فقط خوابیده روی تخت و تنفس‌درمانی باشد، "
+                "و ایده یوتیوب/اینستاگرام حتماً بدون نیاز به دوربین (Faceless / Voice-over) طراحی شود."
+            ),
+        }
+    return {
+        "mode": "normal",
+        "label": "🟢 حالت عادی",
+        "instruction": (
+            "🟢 وضعیت امروز: عادی. برنامه کامل تغذیه ضدالتهاب، یوگای ترمیمی و ضبط ویدئوی یوتیوب ارائه شود."
+        ),
+    }
 
 
 def load_history() -> dict:
@@ -83,7 +123,6 @@ def save_history(history: dict) -> None:
 
 
 def fetch_pubmed_articles(sent_ids: list, max_results: int = 3) -> list:
-    """دریافت جدیدترین مقالات علمی غیرتکراری آندومتریوز از PubMed"""
     search_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
     params = {
         "db": "pubmed",
@@ -127,9 +166,8 @@ def fetch_pubmed_articles(sent_ids: list, max_results: int = 3) -> list:
 
 
 def fetch_reddit_pain_points(sent_reddit_ids: list, max_results: int = 3) -> list:
-    """رصد پرتکرارترین سوالات و دغدغه‌های واقعی بیماران در Reddit (r/Endo و r/endometriosis)"""
     subreddits = ["Endo", "endometriosis"]
-    headers = {"User-Agent": "EndocareDailyAgent/2.0 (Educational Health Research Bot)"}
+    headers = {"User-Agent": "EndocareDailyAgent/2.2 (Educational Health Research Bot)"}
     posts = []
 
     for sub in subreddits:
@@ -154,13 +192,11 @@ def fetch_reddit_pain_points(sent_reddit_ids: list, max_results: int = 3) -> lis
         except Exception as e:
             print(f"Reddit fetch error ({sub}): {e}")
 
-    # مرتب‌سازی بر اساس بیشترین تعامل (کامنت و امتیاز) برای شکار ایده‌های وایرال
     posts.sort(key=lambda x: x["num_comments"] + x["score"], reverse=True)
     return posts[:max_results]
 
 
 def fetch_youtube_video(query: str, sent_video_ids: list) -> dict:
-    """جستجوی ویدئوی جدید و غیرتکراری در یوتیوب"""
     if not YOUTUBE_API_KEY:
         encoded = urllib.parse.quote(query)
         return {
@@ -208,20 +244,10 @@ def generate_daily_package(
     sub_video: dict,
     history: dict,
     today_strategy: str,
-    flare_up_mode: bool,
+    smart_status: dict,
     is_friday: bool,
 ) -> dict:
-    """تولید بسته هوشمند روزانه + استودیو مانیتایز یوتیوب + بسته ویژه جمعه‌ها"""
     client = genai.Client(api_key=GEMINI_API_KEY)
-
-    flare_instruction = (
-        "⚠️ وضعیت امروز: حالت عود درد (FLARE-UP MODE) فعال است! "
-        "بنابراین: (۱) رسپی غذا حتماً بسیار سبک و ۱۰ دقیقه‌ای باشد، "
-        "(۲) یوگا فقط حرکات خوابیده روی تخت و تنفس‌درمانی باشد، "
-        "(۳) ایده یوتیوب و اینستاگرام حتماً در فرمت بدون نیاز به دوربین (Faceless / Voice-over) طراحی شود."
-        if flare_up_mode
-        else "وضعیت امروز: عادی (Normal Mode)."
-    )
 
     friday_json_field = (
         '"friday_bonus_message": "پیام سوم تلگرام (📦 بسته ویژه جمعه: لیست خرید هفتگی + برنامه ضبط یکجای یوتیوب) شامل: ۱. لیست خرید مرتب مواد ضدالتهاب و آردهای بدون گلوتن برای هفته آینده، ۲. برنامه ضبط یکجای ۲ ساعته (Batch Filming) برای تولید ۳ ویدئوی پربازدید هفته آینده بر اساس دغدغه‌های اخیر بیماران",'
@@ -234,29 +260,28 @@ def generate_daily_package(
 1. متخصص مدیریت و پایش بیماری آندومتریوز (با استاندارد مدل پزشکی Endocare).
 2. استراتژیست ارشد رشد و مانیتایز سریع کانال‌های یوتیوب (YPP) و اینستاگرام در حوزه سلامت.
 
-{flare_instruction}
+وضعیت امروز:
+{smart_status["instruction"]}
 
 قوانین الزامی ایمنی، علمی و مانیتایز:
-1. هر روز مطالب ۱۰۰٪ جدید تولید کنید. اکیداً از تکرار هرگونه رسپی غذا، نان بدون گلوتن، دمنوش، تمرین یوگا یا موضوع تولید محتوای موجود در تاریخچه (History) خودداری کنید.
-2. کنار هر توصیه پزشکی، تغذیه‌ای یا گیاهی برچسب سطح شواهد بگذارید:
+1. در ابتدای پیام اول، وضعیت امروز ({smart_status["label"]}) را نمایش دهید و یادآوری کوتاه کنید که هر زمان درد داشتند کافی است کلمه «درد» را در همین چت بفرستند تا برنامه فردا خودکار سبک و بدون نیاز به دوربین شود.
+2. هر روز مطالب ۱۰۰٪ جدید تولید کنید. اکیداً از تکرار هرگونه رسپی غذا، نان بدون گلوتن، دمنوش، تمرین یوگا یا موضوع تولید محتوای موجود در تاریخچه خودداری کنید.
+3. کنار هر توصیه پزشکی، تغذیه‌ای یا گیاهی برچسب سطح شواهد بگذارید:
    - 🟢 تاییدشده علمی
    - 🟡 مکمل و حمایتی
    - 🟠 صرفاً آرامش‌بخش (بدون پشتوانه درمانی)
-3. در یوگای محافظت از تخمدان: فقط حرکات ترمیمی (Restorative)، تنفس دیافراگمی و رهاسازی ملایم کف لگن بدهید (بدون پیچش‌های عمیق شکمی و وارونگی‌های شدید) و هشدار کیست بزرگ‌تر از ۵ سانتی‌متر را ذکر کنید.
-4. در دمنوش‌ها: مکانیسم اثر و هشدار تداخل دارویی (به‌ویژه داروهای هورمونی و فیتواستروژن‌های بالا مثل رازیانه) را ذکر کنید.
-5. در سابلیمینال: شفاف بنویسید مدرک علمی برای درمان بافت آندومتریوز ندارد و صرفاً آرامش‌بخش است.
-6. در بخش مانیتایز یوتیوب:
-   - حتماً از دغدغه‌های واقعی بیماران در Reddit (در صورت وجود) برای ساخت ایده‌های وایرال استفاده کنید.
-   - حتماً پرامپت انگلیسی دقیق و آماده کپی برای ساخت تصویر تامبنیل و ویدئوی کوتاه کمکی (B-Roll) با هوش مصنوعی ارائه دهید.
-   - هشدار قوانین YMYL یوتیوب (پرهیز از کلمات ممنوعه مثل «درمان قطعی» برای جلوگیری از دلار زرد) را درج کنید.
-7. برای قالب‌بندی متن تلگرام فقط از تگ‌های ساده HTML مجاز در تلگرام استفاده کنید: <b>، <i>، <a href="...">...</a> و از تگ‌های <br> یا <p> یا Markdown استفاده نکنید.
+4. در یوگای محافظت از تخمدان: فقط حرکات ترمیمی (Restorative)، تنفس دیافراگمی و رهاسازی ملایم کف لگن بدهید و هشدار کیست بزرگ‌تر از ۵ سانتی‌متر را ذکر کنید.
+5. در دمنوش‌ها: مکانیسم اثر و هشدار تداخل دارویی (به‌ویژه داروهای هورمونی و فیتواستروژن‌های بالا مثل رازیانه) را ذکر کنید.
+6. در سابلیمینال: شفاف بنویسید مدرک علمی برای درمان بافت آندومتریوز ندارد و صرفاً آرامش‌بخش است.
+7. در بخش مانیتایز یوتیوب: از دغدغه‌های واقعی بیماران در Reddit استفاده کنید، پرامپت انگلیسی آماده کپی برای تامبنیل و B-Roll بدهید، و چک‌لیست ضد دلار زرد (YMYL) را درج کنید.
+8. برای قالب‌بندی متن تلگرام فقط از تگ‌های ساده HTML مجاز در تلگرام استفاده کنید: <b>، <i>، <a href="...">...</a> و از تگ‌های <br> یا <p> یا Markdown استفاده نکنید.
 """
 
     user_prompt = f"""
 استراتژی مانیتایز امروز:
 {today_strategy}
 
-دغدغه‌ها و سوالات داغ امروز بیماران در Reddit (معدن طلای ایده‌های یوتیوب):
+دغدغه‌ها و سوالات داغ امروز بیماران در Reddit:
 {json.dumps(reddit_posts, ensure_ascii=False, indent=2)}
 
 مقالات جدید PubMed:
@@ -278,7 +303,7 @@ def generate_daily_package(
 خروجی را دقیقاً در قالب یک آبجکت JSON با کلیدهای زیر برگردان:
 {{
   "medical_message": "پیام اول تلگرام (بسته مراقبتی روزانه Endocare) به فارسی با HTML ساده تلگرام شامل ۶ بخش: ۱. تازه‌های علمی و متدهای جدید (با لینک PubMed)، ۲. تغذیه ضدالتهاب و رسپی کامل امروز، ۳. رسپی جداگانه نان بدون گلوتن امروز، ۴. ورزش و یوگای ایمن محافظت از تخمدان، ۵. دمنوش و گیاه دارویی امروز با هشدارها، ۶. مدیتیشن و آرام‌سازی ذهن",
-  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استودیو مانیتایز سریع یوتیوب و اینستاگرام) به فارسی با HTML ساده تلگرام شامل:\n🎯 ۱. فرمت و هدف امروز (الهام‌گرفته از دغدغه واقعی بیماران در Reddit یا مقاله امروز)\n🔥 ۲. ۳ عنوان کلیک‌خور (تست A/B) + ایده تامبنیل\n⏱ ۳. مهندسی ۳۰ ثانیه اول (Hook) و حلقه باز (Open Loop)\n📋 ۴. نقشه سناریو + جمله ۲۰ ثانیه آخر (End-Screen Bridge)\n🔍 ۵. بسته سئو (۵ کلمه کلیدی + ۲ خط اول Description)\n🎨 ۶. پرامپت انگلیسی آماده کپی برای ساخت تصویر تامبنیل و ویدئوی B-Roll با هوش مصنوعی\n📱 ۷. نسخه کوتاه ریلز/شورتس + 🛡 چک‌لیست ضد دلار زرد (YMYL)",
+  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استودیو مانیتایز سریع یوتیوب و اینستاگرام) به فارسی با HTML ساده تلگرام شامل:\n🎯 ۱. فرمت و هدف امروز\n🔥 ۲. ۳ عنوان کلیک‌خور (تست A/B) + ایده تامبنیل\n⏱ ۳. مهندسی ۳۰ ثانیه اول (Hook) و حلقه باز (Open Loop)\n📋 ۴. نقشه سناریو + جمله ۲۰ ثانیه آخر (End-Screen Bridge)\n🔍 ۵. بسته سئو (۵ کلمه کلیدی + ۲ خط اول Description)\n🎨 ۶. پرامپت انگلیسی آماده کپی برای ساخت تصویر تامبنیل و ویدئوی B-Roll با هوش مصنوعی\n📱 ۷. نسخه کوتاه ریلز/شورتس + 🛡 چک‌لیست ضد دلار زرد (YMYL)",
   {friday_json_field}
   "recipe_name": "نام کوتاه رسپی غذای امروز",
   "bread_name": "نام کوتاه نان بدون گلوتن امروز",
@@ -300,16 +325,14 @@ def generate_daily_package(
     return json.loads(response.text)
 
 
-def append_to_archive(date_str: str, result: dict, flare_up_mode: bool) -> None:
-    """آرشیو خودکار خلاصه روزانه و ایده‌های یوتیوب در فایل content_bank.md"""
+def append_to_archive(date_str: str, result: dict, status_label: str) -> None:
     header = "# 🗂 بانک محتوا و آرشیو روزانه Endocare\n\n"
     if not os.path.exists(ARCHIVE_FILE):
         with open(ARCHIVE_FILE, "w", encoding="utf-8") as f:
             f.write(header)
 
-    mode_label = "🔴 Flare-up Mode" if flare_up_mode else "🟢 Normal Mode"
     entry = (
-        f"## 📅 {date_str} ({mode_label})\n"
+        f"## 📅 {date_str} ({status_label})\n"
         f"- **غذای ضدالتهاب:** {result.get('recipe_name', '-')}\n"
         f"- **نان بدون گلوتن:** {result.get('bread_name', '-')}\n"
         f"- **دمنوش:** {result.get('tea_name', '-')}\n"
@@ -322,7 +345,6 @@ def append_to_archive(date_str: str, result: dict, flare_up_mode: bool) -> None:
 
 
 def send_telegram_message(text: str) -> None:
-    """ارسال پیام به تلگرام با تقسیم خودکار در صورت طولانی بودن"""
     if not text or not text.strip():
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
@@ -357,8 +379,6 @@ def send_telegram_message(text: str) -> None:
 
 
 def main():
-    config = load_config()
-    flare_up_mode = bool(config.get("flare_up_mode", False))
     history = load_history()
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -367,7 +387,8 @@ def main():
     is_friday = (weekday == 4)
     today_strategy = WEEKLY_MONETIZATION_STRATEGY.get(weekday, WEEKLY_MONETIZATION_STRATEGY[0])
 
-    print(f"Date: {date_str} | Flare-up Mode: {flare_up_mode} | Friday Bonus: {is_friday}")
+    smart_status = determine_smart_status()
+    print(f"Date: {date_str} | Status: {smart_status['label']} | Friday Bonus: {is_friday}")
 
     print("Fetching PubMed articles...")
     articles = fetch_pubmed_articles(history.get("sent_pubmed_ids", []), max_results=3)
@@ -387,7 +408,7 @@ def main():
         sub_video=sub_video,
         history=history,
         today_strategy=today_strategy,
-        flare_up_mode=flare_up_mode,
+        smart_status=smart_status,
         is_friday=is_friday,
     )
 
@@ -398,7 +419,6 @@ def main():
     if is_friday and result.get("friday_bonus_message"):
         send_telegram_message(result["friday_bonus_message"])
 
-    # به‌روزرسانی حافظه ضدتکرار و آرشیو
     for art in articles:
         if art["id"] not in history["sent_pubmed_ids"]:
             history["sent_pubmed_ids"].append(art["id"])
@@ -422,7 +442,7 @@ def main():
             history[hist_key].append(result[field])
 
     save_history(history)
-    append_to_archive(date_str, result, flare_up_mode)
+    append_to_archive(date_str, result, smart_status["label"])
     print("Done! All messages sent, history and content_bank.md updated.")
 
 
