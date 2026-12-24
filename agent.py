@@ -15,9 +15,12 @@ TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 YOUTUBE_API_KEY = os.environ.get("YOUTUBE_API_KEY", "").strip()
 
 HISTORY_FILE = "history.json"
+CONFIG_FILE = "config.json"
+ARCHIVE_FILE = "content_bank.md"
 
 DEFAULT_HISTORY = {
     "sent_pubmed_ids": [],
+    "sent_reddit_ids": [],
     "sent_recipes": [],
     "sent_breads": [],
     "sent_teas": [],
@@ -41,16 +44,25 @@ SUBLIMINAL_QUERIES = [
     "deep cellular relaxation healing sound bath",
 ]
 
-# استراتژی چرخشی ۷ روزه برای رسیدن سریع به ۱۰۰۰ سابسکرایبر و ۴۰۰۰ ساعت واچ‌تایم
 WEEKLY_MONETIZATION_STRATEGY = {
-    0: "دوشنبه — ویدئوی بلند سئومحور (۸ تا ۱۲ دقیقه): هدف جذب ۴۰۰۰ ساعت واچ‌تایم از طریق جستجوی مستقیم کاربران در یوتیوب (Evergreen Search)",
-    1: "سه‌شنبه — یوتیوب شورتس + ریلز وایرال (۴۵ ثانیه): هدف جذب سریع سابسکرایبر جدید با قلاب شوکه‌کننده و علمی (باور غلط vs حقیقت علمی)",
-    2: "چهارشنبه — ویدئوی عملی و آموزشی (آشپزی ضدالتهاب / نان بدون گلوتن یا روتین یوگا): هدف نرخ ذخیره و اشتراک‌گذاری بالا + افزایش واچ‌تایم",
-    3: "پنج‌شنبه — شورتس داستانی و همدلانه (Storytelling / Pain Point): هدف درگیری عاطفی بالا و گرفتن کامنت زیاد برای فعال شدن الگوریتم پیشنهاد (Browse)",
-    4: "جمعه — ویدئوی بلند تحلیلی (ترجمه و ساده‌سازی جدیدترین مقاله یا متد روز): هدف ساخت اعتبار تخصصی کانال و جذب مخاطب وفادار (High RPM)",
-    5: "شنبه — ویدئوی لیست‌محور / اشتباهات رایج (مثلاً ۵ اشتباه که درد آندومتریوز را بدتر می‌کند): بهترین فرمت برای نرخ کلیک (CTR) بسیار بالا",
-    6: "یکشنبه — بسته تعامل و پلی‌لیست‌سازی (ایده پست کامیونیتی نظرسنجی + استراتژی اتصال ویدئوها به هم برای Binge-Watching و جهش واچ‌تایم)",
+    0: "دوشنبه — ویدئوی بلند سئومحور (۸ تا ۱۲ دقیقه): هدف جذب ۴۰۰۰ ساعت واچ‌تایم از سرچ یوتیوب (Evergreen)",
+    1: "سه‌شنبه — یوتیوب شورتس + ریلز وایرال (۴۵ ثانیه): هدف جذب سریع سابسکرایبر با قلاب علمی (باور غلط vs حقیقت)",
+    2: "چهارشنبه — ویدئوی عملی (آشپزی ضدالتهاب / نان بدون گلوتن یا روتین یوگا): هدف نرخ ذخیره و واچ‌تایم بالا",
+    3: "پنج‌شنبه — شورتس داستانی و همدلانه (Pain Point واقعی بیماران): هدف کامنت بالا و ورود به الگوریتم Browse",
+    4: "جمعه — ویدئوی بلند تحلیلی (ترجمه مقاله روز) + بسته ویژه برنامه‌ریزی ضبط یکجا و لیست خرید هفتگی",
+    5: "شنبه — ویدئوی لیست‌محور / اشتباهات رایج: بهترین فرمت برای نرخ کلیک (CTR) بسیار بالا",
+    6: "یکشنبه — پست کامیونیتی نظرسنجی + استراتژی پلی‌لیست‌سازی برای Binge-Watching و جهش واچ‌تایم",
 }
+
+
+def load_config() -> dict:
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"Config load error: {e}")
+    return {"flare_up_mode": False}
 
 
 def load_history() -> dict:
@@ -89,12 +101,11 @@ def fetch_pubmed_articles(sent_ids: list, max_results: int = 3) -> list:
             return []
 
         summary_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
-        sum_params = {
-            "db": "pubmed",
-            "id": ",".join(new_ids),
-            "retmode": "json",
-        }
-        sum_resp = requests.get(summary_url, params=sum_params, timeout=20)
+        sum_resp = requests.get(
+            summary_url,
+            params={"db": "pubmed", "id": ",".join(new_ids), "retmode": "json"},
+            timeout=20,
+        )
         sum_resp.raise_for_status()
         result_data = sum_resp.json().get("result", {})
 
@@ -113,6 +124,39 @@ def fetch_pubmed_articles(sent_ids: list, max_results: int = 3) -> list:
     except Exception as e:
         print(f"PubMed fetch error: {e}")
         return []
+
+
+def fetch_reddit_pain_points(sent_reddit_ids: list, max_results: int = 3) -> list:
+    """رصد پرتکرارترین سوالات و دغدغه‌های واقعی بیماران در Reddit (r/Endo و r/endometriosis)"""
+    subreddits = ["Endo", "endometriosis"]
+    headers = {"User-Agent": "EndocareDailyAgent/2.0 (Educational Health Research Bot)"}
+    posts = []
+
+    for sub in subreddits:
+        url = f"https://www.reddit.com/r/{sub}/hot.json?limit=12"
+        try:
+            resp = requests.get(url, headers=headers, timeout=15)
+            if resp.status_code != 200:
+                continue
+            children = resp.json().get("data", {}).get("children", [])
+            for child in children:
+                data = child.get("data", {})
+                pid = data.get("id", "")
+                if data.get("stickied") or not pid or pid in sent_reddit_ids:
+                    continue
+                posts.append({
+                    "id": pid,
+                    "subreddit": f"r/{sub}",
+                    "title": data.get("title", ""),
+                    "score": data.get("score", 0),
+                    "num_comments": data.get("num_comments", 0),
+                })
+        except Exception as e:
+            print(f"Reddit fetch error ({sub}): {e}")
+
+    # مرتب‌سازی بر اساس بیشترین تعامل (کامنت و امتیاز) برای شکار ایده‌های وایرال
+    posts.sort(key=lambda x: x["num_comments"] + x["score"], reverse=True)
+    return posts[:max_results]
 
 
 def fetch_youtube_video(query: str, sent_video_ids: list) -> dict:
@@ -159,18 +203,38 @@ def fetch_youtube_video(query: str, sent_video_ids: list) -> dict:
 
 def generate_daily_package(
     articles: list,
+    reddit_posts: list,
     med_video: dict,
     sub_video: dict,
     history: dict,
     today_strategy: str,
+    flare_up_mode: bool,
+    is_friday: bool,
 ) -> dict:
-    """تولید بسته روزانه پزشکی Endocare + استودیو تخصصی مانیتایز سریع یوتیوب و اینستاگرام"""
+    """تولید بسته هوشمند روزانه + استودیو مانیتایز یوتیوب + بسته ویژه جمعه‌ها"""
     client = genai.Client(api_key=GEMINI_API_KEY)
 
-    system_instruction = """
+    flare_instruction = (
+        "⚠️ وضعیت امروز: حالت عود درد (FLARE-UP MODE) فعال است! "
+        "بنابراین: (۱) رسپی غذا حتماً بسیار سبک و ۱۰ دقیقه‌ای باشد، "
+        "(۲) یوگا فقط حرکات خوابیده روی تخت و تنفس‌درمانی باشد، "
+        "(۳) ایده یوتیوب و اینستاگرام حتماً در فرمت بدون نیاز به دوربین (Faceless / Voice-over) طراحی شود."
+        if flare_up_mode
+        else "وضعیت امروز: عادی (Normal Mode)."
+    )
+
+    friday_json_field = (
+        '"friday_bonus_message": "پیام سوم تلگرام (📦 بسته ویژه جمعه: لیست خرید هفتگی + برنامه ضبط یکجای یوتیوب) شامل: ۱. لیست خرید مرتب مواد ضدالتهاب و آردهای بدون گلوتن برای هفته آینده، ۲. برنامه ضبط یکجای ۲ ساعته (Batch Filming) برای تولید ۳ ویدئوی پربازدید هفته آینده بر اساس دغدغه‌های اخیر بیماران",'
+        if is_friday
+        else '"friday_bonus_message": "",'
+    )
+
+    system_instruction = f"""
 شما دو نقش کاملاً تخصصی دارید:
 1. متخصص مدیریت و پایش بیماری آندومتریوز (با استاندارد مدل پزشکی Endocare).
-2. استراتژیست ارشد رشد و مانیتایز سریع کانال‌های یوتیوب (YouTube Partner Program - YPP) و اینستاگرام در حوزه سلامت.
+2. استراتژیست ارشد رشد و مانیتایز سریع کانال‌های یوتیوب (YPP) و اینستاگرام در حوزه سلامت.
+
+{flare_instruction}
 
 قوانین الزامی ایمنی، علمی و مانیتایز:
 1. هر روز مطالب ۱۰۰٪ جدید تولید کنید. اکیداً از تکرار هرگونه رسپی غذا، نان بدون گلوتن، دمنوش، تمرین یوگا یا موضوع تولید محتوای موجود در تاریخچه (History) خودداری کنید.
@@ -180,28 +244,31 @@ def generate_daily_package(
    - 🟠 صرفاً آرامش‌بخش (بدون پشتوانه درمانی)
 3. در یوگای محافظت از تخمدان: فقط حرکات ترمیمی (Restorative)، تنفس دیافراگمی و رهاسازی ملایم کف لگن بدهید (بدون پیچش‌های عمیق شکمی و وارونگی‌های شدید) و هشدار کیست بزرگ‌تر از ۵ سانتی‌متر را ذکر کنید.
 4. در دمنوش‌ها: مکانیسم اثر و هشدار تداخل دارویی (به‌ویژه داروهای هورمونی و فیتواستروژن‌های بالا مثل رازیانه) را ذکر کنید.
-5. در سابلیمینال: شفاف بنویسید که مدرک علمی برای درمان بافت آندومتریوز ندارد و صرفاً آرامش‌بخش است.
+5. در سابلیمینال: شفاف بنویسید مدرک علمی برای درمان بافت آندومتریوز ندارد و صرفاً آرامش‌بخش است.
 6. در بخش مانیتایز یوتیوب:
-   - تمرکز کامل روی افزایش CTR (نرخ کلیک)، AVD (میانگین زمان تماشا برای ۴۰۰۰ ساعت واچ‌تایم) و تبدیل بیننده به سابسکرایبر باشد.
-   - حتماً هشدار قوانین YMYL یوتیوب (پرهیز از کلمات ممنوعه مثل «درمان قطعی» که باعث دلار زرد یا رد شدن مانیتایز می‌شود) را رعایت و یادآوری کنید.
+   - حتماً از دغدغه‌های واقعی بیماران در Reddit (در صورت وجود) برای ساخت ایده‌های وایرال استفاده کنید.
+   - حتماً پرامپت انگلیسی دقیق و آماده کپی برای ساخت تصویر تامبنیل و ویدئوی کوتاه کمکی (B-Roll) با هوش مصنوعی ارائه دهید.
+   - هشدار قوانین YMYL یوتیوب (پرهیز از کلمات ممنوعه مثل «درمان قطعی» برای جلوگیری از دلار زرد) را درج کنید.
 7. برای قالب‌بندی متن تلگرام فقط از تگ‌های ساده HTML مجاز در تلگرام استفاده کنید: <b>، <i>، <a href="...">...</a> و از تگ‌های <br> یا <p> یا Markdown استفاده نکنید.
 """
 
     user_prompt = f"""
-استراتژی مانیتایز امروز بر اساس روز هفته:
+استراتژی مانیتایز امروز:
 {today_strategy}
 
-اطلاعات ورودی امروز:
-- مقالات جدید PubMed:
+دغدغه‌ها و سوالات داغ امروز بیماران در Reddit (معدن طلای ایده‌های یوتیوب):
+{json.dumps(reddit_posts, ensure_ascii=False, indent=2)}
+
+مقالات جدید PubMed:
 {json.dumps(articles, ensure_ascii=False, indent=2)}
 
-- ویدئوی مدیتیشن پیشنهادی:
+ویدئوی مدیتیشن پیشنهادی:
 {json.dumps(med_video, ensure_ascii=False)}
 
-- ویدئوی سابلیمینال/آرام‌سازی:
+ویدئوی سابلیمینال/آرام‌سازی:
 {json.dumps(sub_video, ensure_ascii=False)}
 
-- تاریخچه موارد ارسال‌شده قبلی (هیچ‌کدام نباید تکرار شوند):
+تاریخچه موارد ارسال‌شده قبلی (هیچ‌کدام نباید تکرار شوند):
 رسپی‌های غذا: {history.get("sent_recipes", [])}
 نان‌های بدون گلوتن: {history.get("sent_breads", [])}
 دمنوش‌ها: {history.get("sent_teas", [])}
@@ -210,8 +277,9 @@ def generate_daily_package(
 
 خروجی را دقیقاً در قالب یک آبجکت JSON با کلیدهای زیر برگردان:
 {{
-  "medical_message": "پیام اول تلگرام (بسته مراقبتی روزانه Endocare) به فارسی با HTML ساده تلگرام شامل ۶ بخش:\n۱. تازه‌های علمی و متدهای جدید (با لینک PubMed)\n۲. تغذیه ضدالتهاب و رسپی کامل امروز\n۳. رسپی جداگانه نان بدون گلوتن امروز\n۴. ورزش و یوگای ایمن محافظت از تخمدان\n۵. دمنوش و گیاه دارویی امروز با هشدارها\n۶. مدیتیشن و آرام‌سازی ذهن (با لینک‌ها و برچسب شفافیت علمی)",
-  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استودیو مانیتایز سریع یوتیوب و اینستاگرام — مطابق استراتژی امروز) به فارسی با HTML ساده تلگرام شامل:\n🎯 ۱. فرمت و هدف امروز (واچ‌تایم یا سابسکرایبر)\n🔥 ۲. ۳ عنوان کلیک‌خور برای تست A/B + ایده دقیق تامبنیل (متن حداکثر ۳ کلمه روی تامبنیل + چهره/بصری)\n⏱ ۳. مهندسی ۳۰ ثانیه اول (Hook) و حلقه باز (Open Loop) برای نگه داشتن مخاطب تا پایان ویدئو\n📋 ۴. نقشه سناریوی گام‌به‌گام + جمله دقیق ۲۰ ثانیه آخر (End-Screen Bridge) برای هدایت بیننده به ویدئوی بعدی کانال\n🔍 ۵. بسته سئو (۵ کلمه کلیدی پرجستجو + ۲ خط اول Description آماده کپی)\n📱 ۶. نسخه کوتاه ریلز اینستاگرام/شورتس همین موضوع (قلاب + کپشن کوتاه)\n🛡 ۷. چک‌لیست ضد دلار زرد (کلمات ممنوعه که امروز نباید بگویید تا مانیتایز تایید شود)",
+  "medical_message": "پیام اول تلگرام (بسته مراقبتی روزانه Endocare) به فارسی با HTML ساده تلگرام شامل ۶ بخش: ۱. تازه‌های علمی و متدهای جدید (با لینک PubMed)، ۲. تغذیه ضدالتهاب و رسپی کامل امروز، ۳. رسپی جداگانه نان بدون گلوتن امروز، ۴. ورزش و یوگای ایمن محافظت از تخمدان، ۵. دمنوش و گیاه دارویی امروز با هشدارها، ۶. مدیتیشن و آرام‌سازی ذهن",
+  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استودیو مانیتایز سریع یوتیوب و اینستاگرام) به فارسی با HTML ساده تلگرام شامل:\n🎯 ۱. فرمت و هدف امروز (الهام‌گرفته از دغدغه واقعی بیماران در Reddit یا مقاله امروز)\n🔥 ۲. ۳ عنوان کلیک‌خور (تست A/B) + ایده تامبنیل\n⏱ ۳. مهندسی ۳۰ ثانیه اول (Hook) و حلقه باز (Open Loop)\n📋 ۴. نقشه سناریو + جمله ۲۰ ثانیه آخر (End-Screen Bridge)\n🔍 ۵. بسته سئو (۵ کلمه کلیدی + ۲ خط اول Description)\n🎨 ۶. پرامپت انگلیسی آماده کپی برای ساخت تصویر تامبنیل و ویدئوی B-Roll با هوش مصنوعی\n📱 ۷. نسخه کوتاه ریلز/شورتس + 🛡 چک‌لیست ضد دلار زرد (YMYL)",
+  {friday_json_field}
   "recipe_name": "نام کوتاه رسپی غذای امروز",
   "bread_name": "نام کوتاه نان بدون گلوتن امروز",
   "tea_name": "نام کوتاه دمنوش امروز",
@@ -232,8 +300,31 @@ def generate_daily_package(
     return json.loads(response.text)
 
 
+def append_to_archive(date_str: str, result: dict, flare_up_mode: bool) -> None:
+    """آرشیو خودکار خلاصه روزانه و ایده‌های یوتیوب در فایل content_bank.md"""
+    header = "# 🗂 بانک محتوا و آرشیو روزانه Endocare\n\n"
+    if not os.path.exists(ARCHIVE_FILE):
+        with open(ARCHIVE_FILE, "w", encoding="utf-8") as f:
+            f.write(header)
+
+    mode_label = "🔴 Flare-up Mode" if flare_up_mode else "🟢 Normal Mode"
+    entry = (
+        f"## 📅 {date_str} ({mode_label})\n"
+        f"- **غذای ضدالتهاب:** {result.get('recipe_name', '-')}\n"
+        f"- **نان بدون گلوتن:** {result.get('bread_name', '-')}\n"
+        f"- **دمنوش:** {result.get('tea_name', '-')}\n"
+        f"- **یوگا:** {result.get('yoga_name', '-')}\n"
+        f"- **موضوع یوتیوب/اینستاگرام:** {result.get('content_topic', '-')}\n\n"
+        f"---\n\n"
+    )
+    with open(ARCHIVE_FILE, "a", encoding="utf-8") as f:
+        f.write(entry)
+
+
 def send_telegram_message(text: str) -> None:
-    """ارسال پیام به تلگرام با تقسیم خودکار در صورت طولانی بودن (محدودیت ۴۰۹۶ کاراکتر)"""
+    """ارسال پیام به تلگرام با تقسیم خودکار در صورت طولانی بودن"""
+    if not text or not text.strip():
+        return
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     max_len = 3900
     chunks = []
@@ -266,52 +357,73 @@ def send_telegram_message(text: str) -> None:
 
 
 def main():
+    config = load_config()
+    flare_up_mode = bool(config.get("flare_up_mode", False))
     history = load_history()
 
-    weekday = datetime.datetime.now(datetime.timezone.utc).weekday()
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    date_str = now_utc.strftime("%Y-%m-%d")
+    weekday = now_utc.weekday()
+    is_friday = (weekday == 4)
     today_strategy = WEEKLY_MONETIZATION_STRATEGY.get(weekday, WEEKLY_MONETIZATION_STRATEGY[0])
-    print(f"Today's YouTube Strategy: {today_strategy}")
 
-    print("Fetching new PubMed articles...")
+    print(f"Date: {date_str} | Flare-up Mode: {flare_up_mode} | Friday Bonus: {is_friday}")
+
+    print("Fetching PubMed articles...")
     articles = fetch_pubmed_articles(history.get("sent_pubmed_ids", []), max_results=3)
 
-    print("Fetching new YouTube links...")
-    med_query = random.choice(MEDITATION_QUERIES)
-    sub_query = random.choice(SUBLIMINAL_QUERIES)
-    med_video = fetch_youtube_video(med_query, history.get("sent_video_ids", []))
-    sub_video = fetch_youtube_video(sub_query, history.get("sent_video_ids", []))
+    print("Fetching Reddit patient pain points...")
+    reddit_posts = fetch_reddit_pain_points(history.get("sent_reddit_ids", []), max_results=3)
 
-    print("Generating Endocare + YouTube Monetization package with Gemini...")
-    result = generate_daily_package(articles, med_video, sub_video, history, today_strategy)
+    print("Fetching YouTube links...")
+    med_video = fetch_youtube_video(random.choice(MEDITATION_QUERIES), history.get("sent_video_ids", []))
+    sub_video = fetch_youtube_video(random.choice(SUBLIMINAL_QUERIES), history.get("sent_video_ids", []))
 
-    print("Sending medical package to Telegram...")
+    print("Generating smart Endocare + YouTube Monetization package...")
+    result = generate_daily_package(
+        articles=articles,
+        reddit_posts=reddit_posts,
+        med_video=med_video,
+        sub_video=sub_video,
+        history=history,
+        today_strategy=today_strategy,
+        flare_up_mode=flare_up_mode,
+        is_friday=is_friday,
+    )
+
+    print("Sending messages to Telegram...")
     send_telegram_message(result["medical_message"])
-
-    print("Sending YouTube monetization guide to Telegram...")
     send_telegram_message(result["youtube_monetization_message"])
 
-    # به‌روزرسانی کامل حافظه ضدتکرار
+    if is_friday and result.get("friday_bonus_message"):
+        send_telegram_message(result["friday_bonus_message"])
+
+    # به‌روزرسانی حافظه ضدتکرار و آرشیو
     for art in articles:
         if art["id"] not in history["sent_pubmed_ids"]:
             history["sent_pubmed_ids"].append(art["id"])
+
+    for post in reddit_posts:
+        if post["id"] not in history["sent_reddit_ids"]:
+            history["sent_reddit_ids"].append(post["id"])
 
     for vid in (med_video, sub_video):
         if vid.get("id") and vid["id"] not in history["sent_video_ids"]:
             history["sent_video_ids"].append(vid["id"])
 
-    if result.get("recipe_name"):
-        history["sent_recipes"].append(result["recipe_name"])
-    if result.get("bread_name"):
-        history["sent_breads"].append(result["bread_name"])
-    if result.get("tea_name"):
-        history["sent_teas"].append(result["tea_name"])
-    if result.get("yoga_name"):
-        history["sent_yoga"].append(result["yoga_name"])
-    if result.get("content_topic"):
-        history["sent_content_topics"].append(result["content_topic"])
+    for field, hist_key in [
+        ("recipe_name", "sent_recipes"),
+        ("bread_name", "sent_breads"),
+        ("tea_name", "sent_teas"),
+        ("yoga_name", "sent_yoga"),
+        ("content_topic", "sent_content_topics"),
+    ]:
+        if result.get(field):
+            history[hist_key].append(result[field])
 
     save_history(history)
-    print("Done! Both daily messages sent and history updated.")
+    append_to_archive(date_str, result, flare_up_mode)
+    print("Done! All messages sent, history and content_bank.md updated.")
 
 
 if __name__ == "__main__":
