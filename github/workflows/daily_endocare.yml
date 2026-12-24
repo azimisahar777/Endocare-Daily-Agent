@@ -2,12 +2,12 @@ name: Daily Endocare Agent
 
 on:
   schedule:
-    # اجرا هر روز ساعت 04:30 به وقت UTC (حدود 8:00 صبح به وقت ایران)
-    - cron: '30 4 * * *'
-  workflow_dispatch: # امکان اجرای دستی در هر لحظه برای تست
+    # اجرا هر روز ساعت 05:30 به وقت UTC (ساعت 9:00 صبح به وقت تهران)
+    - cron: '30 5 * * *'
+  workflow_dispatch:
 
 permissions:
-  contents: write # برای ذخیره کردن تاریخچه در فایل history.json
+  contents: write
 
 jobs:
   run-agent:
