@@ -47,7 +47,7 @@ SUBLIMINAL_QUERIES = [
 
 WEEKLY_MONETIZATION_STRATEGY = {
     0: "دوشنبه — ویدئوی بلند سئومحور (۸ تا ۱۲ دقیقه): هدف جذب ۴۰۰۰ ساعت واچ‌تایم از سرچ یوتیوب (Evergreen)",
-    1: "سه‌شنبه — یوتیوب شورتس + ریلز وایرال (۴۵ ثانیه): هدف جذب سریع سابسکرایبر با قلاب علمی (باور غلط vs حقیقت)",
+    1: "سه‌شنبه — یوتیوب شورتس + ریلز وایرال (۴۵ تا ۶۰ ثانیه): هدف جذب سریع سابسکرایبر با قلاب علمی (باور غلط vs حقیقت)",
     2: "چهارشنبه — ویدئوی عملی (آشپزی ضدالتهاب / نان بدون گلوتن یا روتین یوگا): هدف نرخ ذخیره و واچ‌تایم بالا",
     3: "پنج‌شنبه — شورتس داستانی و همدلانه (Pain Point واقعی بیماران): هدف کامنت بالا و ورود به الگوریتم Browse",
     4: "جمعه — ویدئوی بلند تحلیلی (ترجمه مقاله روز) + بسته ویژه برنامه‌ریزی ضبط یکجا و لیست خرید هفتگی",
@@ -116,14 +116,14 @@ def determine_smart_status() -> dict:
             "instruction": (
                 "⚠️ کاربر در ۲۴ ساعت گذشته اعلام درد کرده است (FLARE-UP MODE). "
                 "رسپی غذا حتماً بسیار سبک و ۱۰ دقیقه‌ای باشد، یوگا فقط خوابیده روی تخت و تنفس‌درمانی باشد، "
-                "و ایده یوتیوب/اینستاگرام حتماً بدون نیاز به دوربین (Faceless / Voice-over) طراحی شود."
+                "و اسکریپت ویدئو حتماً برای فرمت بدون نیاز به دوربین (Faceless / Voice-over) نوشته شود."
             ),
         }
     return {
         "mode": "normal",
         "label": "🟢 حالت عادی",
         "instruction": (
-            "🟢 وضعیت امروز: عادی. برنامه کامل تغذیه ضدالتهاب، یوگای ترمیمی و ضبط ویدئوی یوتیوب ارائه شود."
+            "🟢 وضعیت امروز: عادی. برنامه کامل تغذیه ضدالتهاب، یوگای ترمیمی و اسکریپت کامل ویدئو ارائه شود."
         ),
     }
 
@@ -163,7 +163,6 @@ def fetch_pubmed_articles(sent_ids: list, max_results: int = 2) -> list:
         if not new_ids:
             return []
 
-        # دریافت متن کامل چکیده از طریق efetch XML
         fetch_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
         fetch_resp = requests.get(
             fetch_url,
@@ -205,7 +204,7 @@ def fetch_pubmed_articles(sent_ids: list, max_results: int = 2) -> list:
 
 def fetch_reddit_pain_points(sent_reddit_ids: list, max_results: int = 3) -> list:
     subreddits = ["Endo", "endometriosis"]
-    headers = {"User-Agent": "EndocareDailyAgent/2.4 (Educational Health Research Bot)"}
+    headers = {"User-Agent": "EndocareDailyAgent/3.0 (Educational Health Research Bot)"}
     posts = []
 
     for sub in subreddits:
@@ -275,49 +274,24 @@ def fetch_youtube_video(query: str, sent_video_ids: list) -> dict:
     }
 
 
-def fetch_yoga_pose_image(yoga_english_name: str, yoga_image_prompt: str) -> bytes | None:
-    """دریافت تصویر حرکت یوگا از Wikimedia Commons (رایگان) یا تولید تصویر آموزشی در صورت نبودن"""
-    headers = {"User-Agent": "EndocareDailyAgent/2.4 (Health Educational Bot)"}
-
-    # ۱. جستجوی تصویر واقعی و آموزشی در Wikimedia Commons
+def generate_accurate_yoga_image(yoga_image_prompt: str) -> bytes | None:
+    """تولید تصویر آموزشی دقیق و اختصاصی حرکت یوگا با مدل Flux (بدون خطای جستجوی عکس اشتباه)"""
+    if not yoga_image_prompt:
+        return None
+    full_prompt = (
+        f"{yoga_image_prompt}, clean flat vector medical yoga instruction diagram, "
+        "anatomically accurate posture, soft calming pastel palette, pure white background, "
+        "no text, no watermark, high clarity"
+    )
+    encoded = urllib.parse.quote(full_prompt)
+    seed = random.randint(1, 99999)
+    url = f"https://image.pollinations.ai/prompt/{encoded}?model=flux&width=960&height=640&seed={seed}&nologo=true"
     try:
-        wiki_url = "https://commons.wikimedia.org/w/api.php"
-        params = {
-            "action": "query",
-            "generator": "search",
-            "gsrsearch": f"{yoga_english_name} yoga pose",
-            "gsrnamespace": 6,
-            "gsrlimit": 5,
-            "prop": "imageinfo",
-            "iiprop": "url|mime",
-            "iiurlwidth": 900,
-            "format": "json",
-        }
-        resp = requests.get(wiki_url, params=params, headers=headers, timeout=15)
-        if resp.ok:
-            pages = resp.json().get("query", {}).get("pages", {})
-            for page in pages.values():
-                info = page.get("imageinfo", [{}])[0]
-                mime = info.get("mime", "")
-                img_url = info.get("thumburl") or info.get("url")
-                if img_url and mime in ("image/jpeg", "image/png"):
-                    img_resp = requests.get(img_url, headers=headers, timeout=20)
-                    if img_resp.ok and len(img_resp.content) > 5000:
-                        return img_resp.content
+        resp = requests.get(url, timeout=45)
+        if resp.ok and "image" in resp.headers.get("Content-Type", "") and len(resp.content) > 5000:
+            return resp.content
     except Exception as e:
-        print(f"Wikimedia yoga image error: {e}")
-
-    # ۲. روش جایگزین رایگان: تولید تصویر آموزشی تمیز و مینیمال
-    try:
-        prompt = yoga_image_prompt or f"clean minimalist flat vector medical illustration of a woman doing {yoga_english_name} restorative yoga pose on a yoga mat, calm soft pastel colors, educational diagram, white background"
-        encoded = urllib.parse.quote(prompt)
-        gen_url = f"https://image.pollinations.ai/prompt/{encoded}?width=800&height=600&nologo=true"
-        gen_resp = requests.get(gen_url, timeout=35)
-        if gen_resp.ok and "image" in gen_resp.headers.get("Content-Type", ""):
-            return gen_resp.content
-    except Exception as e:
-        print(f"Fallback yoga image generation error: {e}")
-
+        print(f"Yoga image generation error: {e}")
     return None
 
 
@@ -340,26 +314,27 @@ def generate_daily_package(
     )
 
     system_instruction = f"""
-شما دو نقش کاملاً تخصصی دارید:
+شما سه نقش کاملاً تخصصی دارید:
 1. متخصص مدیریت و پایش بیماری آندومتریوز (با استاندارد مدل پزشکی Endocare).
-2. استراتژیست ارشد رشد و مانیتایز سریع کانال‌های یوتیوب (YPP) و اینستاگرام در حوزه سلامت.
+2. استراتژیست ارشد رشد و مانیتایز سریع کانال‌های یوتیوب (YPP) و اینستاگرام.
+3. فیلم‌نامه‌نویس و مربی گویندگی و اجرا که متن کامل ویدئو را به زبان فارسی محاوره، گرم، جذاب و آماده خواندن جلوی دوربین می‌نویسد.
 
 وضعیت امروز:
 {smart_status["instruction"]}
 
 قوانین الزامی نگارش و زیبایی متن در تلگرام (بسیار مهم):
 - برای رفتن به خط جدید فقط از \\n استفاده کنید. اکیداً از <br> یا <p> استفاده نکنید.
-- بین هر بخش یک خط جداکننده کوتاه (━━━━━━━━━━) بگذارید.
+- بین بخش‌ها خط جداکننده کوتاه (━━━━━━━━━━) بگذارید.
 - فقط از این تگ‌های HTML استفاده کنید: <b>...</b>، <i>...</i>، <code>...</code> و <a href="URL">متن</a>.
 - لینک مقالات PubMed را فقط در بخش ۱ (تازه‌های علمی) قرار دهید.
 
 قوانین الزامی علمی و محتوایی:
-1. در بخش ۱ (تازه‌های علمی): بر اساس متن چکیده (Abstract) واقعی مقالات PubMed، یک **ترجمه و چکیده فارسی دقیق و خوانا** شامل «هدف پژوهش»، «یافته‌های کلیدی» و «کاربرد عملی برای بیمار» بنویسید.
+1. در بخش ۱ (تازه‌های علمی): بر اساس Abstract واقعی مقالات PubMed، یک ترجمه و چکیده فارسی دقیق (هدف پژوهش، یافته‌های کلیدی و نتیجه کاربردی) بنویسید.
 2. هر روز مطالب ۱۰۰٪ جدید تولید کنید و هیچ موردی از تاریخچه تکرار نشود.
-3. کنار هر بخش برچسب سطح شواهد بگذارید: 🟢 تاییدشده علمی | 🟡 مکمل و حمایتی | 🟠 صرفاً آرامش‌بخش.
-4. در یوگا فقط حرکات ترمیمی (Restorative) و تنفس دیافراگمی بدهید و نام دقیق انگلیسی حرکت یوگا (مثلاً Balasana یا Supta Baddha Konasana یا Viparita Karani) را در فیلد جداگانه برگردانید تا عکس آن ارسال شود.
-5. در دمنوش‌ها مکانیسم اثر و هشدار تداخل دارویی و فیتواستروژن‌ها را ذکر کنید.
-6. در سابلیمینال شفاف بنویسید مدرک علمی درمانی ندارد و صرفاً آرامش‌بخش است.
+3. برای فیلد `yoga_image_prompt`: یک توصیف بسیار دقیق، ساده و آناتومیک به انگلیسی از زاویه بغل (Side-view) وضعیت دقیق سر، کمر، دست‌ها، پاها و وسایل کمکی (مثل دیوار یا بالشتک) بنویسید تا هوش مصنوعی تصویری ۱۰۰٪ منطبق با همان حرکت یوگا بسازد.
+4. برای فیلد `full_video_script_message`: متن **کامل و کلمه‌به‌کلمه** ویدئویی که کاربر قرار است امروز ضبط کند را به زبان **فارسی محاوره‌ای، صمیمی و جذاب** (دقیقاً همان‌طور که باید جلوی میکروفون صحبت کند، بدون لحن کتابی و خشک) بنویسید. داخل متن حتماً راهنمای گویندگی و اجرا را داخل کروشه [...] و ایتالیک قرار دهید؛ مثلاً:
+   <i>[با انرژی و ارتباط چشمی مستقیم]</i>، <i>[مکث ۲ ثانیه‌ای]</i>، <i>[لحن همدلانه و کمی آرام‌تر]</i>، <i>[تاکید روی این کلمه]</i>، <i>[متن روی تصویر: ...]</i>، <i>[نمایش B-Roll]</i>.
+   اسکریپت باید شامل: قلاب ۳ ثانیه اول (Hook)، حلقه باز (Open Loop)، بدنه اصلی با بیان ساده و جذاب، و پایان هوشمندانه (CTA طبیعی برای لایک، سابسکرایب و هدایت به ویدئوی بعدی) باشد.
 """
 
     user_prompt = f"""
@@ -387,11 +362,12 @@ def generate_daily_package(
 
 خروجی را دقیقاً در قالب یک آبجکت JSON با کلیدهای زیر برگردان:
 {{
-  "medical_message": "پیام اول تلگرام (بسته مراقبتی روزانه Endocare) با چیدمان تمیز شامل ۶ بخش:\n۱. تازه‌های علمی (ترجمه و چکیده فارسی دقیق از Abstract مقالات امروز شامل هدف، یافته‌ها و نتیجه کاربردی + لینک PubMed)\n۲. تغذیه ضدالتهاب و رسپی کامل\n۳. نان بدون گلوتن امروز\n۴. ورزش و یوگای ایمن محافظت از تخمدان (توضیح کامل + هشدار کیست > ۵ سانت)\n۵. دمنوش و گیاه دارویی با هشدارها\n۶. مدیتیشن و آرام‌سازی ذهن (با لینک یوتیوب)",
+  "medical_message": "پیام اول تلگرام (بسته مراقبتی روزانه Endocare) با چیدمان تمیز شامل ۶ بخش: ۱. تازه‌های علمی (چکیده فارسی دقیق از Abstract مقالات + لینک PubMed)، ۲. تغذیه ضدالتهاب و رسپی کامل، ۳. نان بدون گلوتن امروز، ۴. ورزش و یوگای ایمن محافظت از تخمدان، ۵. دمنوش و گیاه دارویی با هشدارها، ۶. مدیتیشن و آرام‌سازی ذهن",
   "yoga_caption": "کپشن کوتاه و خوانا به فارسی (حداکثر ۶۰۰ کاراکتر) برای عکس حرکت یوگای امروز شامل نام فارسی و انگلیسی حرکت، ۳ گام کوتاه اجرا و هشدار ایمنی تخمدان",
-  "yoga_english_name": "نام استاندارد انگلیسی حرکت یوگای امروز برای جستجوی عکس (مثلاً Supta Baddha Konasana یا Balasana یا Viparita Karani)",
-  "yoga_image_prompt": "پرامپت انگلیسی کوتاه برای تصویر آموزشی مینیمال همین حرکت یوگا",
-  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استودیو مانیتایز سریع یوتیوب و اینستاگرام) شامل: ۱. فرمت و هدف امروز، ۲. ۳ عنوان کلیک‌خور + ایده تامبنیل، ۳. مهندسی ۳۰ ثانیه اول و حلقه باز، ۴. نقشه سناریو + جمله ۲۰ ثانیه آخر، ۵. بسته سئو، ۶. پرامپت انگلیسی آماده کپی داخل تگ <code>، ۷. نسخه ریلز/شورتس + چک‌لیست ضد دلار زرد (YMYL)",
+  "yoga_english_name": "نام استاندارد انگلیسی حرکت یوگای امروز",
+  "yoga_image_prompt": "توصیف بسیار دقیق آناتومیک به انگلیسی از وضعیت دقیق بدن در این حرکت یوگا از نمای بغل (side-view) برای ساخت تصویر ۱۰۰٪ درست",
+  "youtube_monetization_message": "پیام دوم تلگرام (🚀 استراتژی و سئوی ویدئوی امروز) شامل: ۱. فرمت و هدف امروز، ۲. ۳ عنوان کلیک‌خور (تست A/B) + ایده تامبنیل، ۳. بسته سئو (۵ کلمه کلیدی + ۲ خط اول Description)، ۴. پرامپت انگلیسی آماده کپی داخل تگ <code> برای تامبنیل و B-Roll، ۵. چک‌لیست ضد دلار زرد (YMYL)",
+  "full_video_script_message": "پیام سوم تلگرام (🎙 متن کامل و آماده ضبط ویدئوی امروز — محاوره‌ای با نکات گویندگی و اجرا) شامل: راهنمای کوتاه نور/لحن قبل از ضبط + متن کلمه‌به‌کلمه و کامل ویدئو به زبان محاوره‌ای جذاب همراه با تگ‌های راهنمای گویندگی و اجرا در کروشه مثل [مکث کوتاه]، [لحن صمیمی]، [متن روی تصویر]، [تاکید] از ثانیه اول (Hook) تا ثانیه آخر (CTA)",
   {friday_json_field}
   "recipe_name": "نام کوتاه رسپی غذای امروز",
   "bread_name": "نام کوتاه نان بدون گلوتن امروز",
@@ -469,7 +445,6 @@ def send_telegram_message(text: str) -> None:
 
 
 def send_telegram_photo(image_bytes: bytes, caption: str) -> None:
-    """ارسال عکس حرکت یوگا با کپشن فارسی به تلگرام"""
     if not image_bytes:
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
@@ -512,7 +487,7 @@ def main():
     med_video = fetch_youtube_video(random.choice(MEDITATION_QUERIES), history.get("sent_video_ids", []))
     sub_video = fetch_youtube_video(random.choice(SUBLIMINAL_QUERIES), history.get("sent_video_ids", []))
 
-    print("Generating smart Endocare + YouTube Monetization package...")
+    print("Generating smart Endocare + YouTube Monetization + Full Script package...")
     result = generate_daily_package(
         articles=articles,
         reddit_posts=reddit_posts,
@@ -524,20 +499,24 @@ def main():
         is_friday=is_friday,
     )
 
-    print("Sending medical package to Telegram...")
+    print("1/4 Sending medical package to Telegram...")
     send_telegram_message(result["medical_message"])
 
-    # دریافت و ارسال عکس حرکت یوگای امروز
-    yoga_eng = result.get("yoga_english_name", "Balasana")
+    # تولید و ارسال تصویر دقیق حرکت یوگای امروز
     yoga_prompt = result.get("yoga_image_prompt", "")
-    print(f"Fetching yoga pose image for: {yoga_eng}...")
-    yoga_img = fetch_yoga_pose_image(yoga_eng, yoga_prompt)
+    print(f"2/4 Generating accurate yoga pose image...")
+    yoga_img = generate_accurate_yoga_image(yoga_prompt)
     if yoga_img:
-        print("Sending yoga pose photo to Telegram...")
-        send_telegram_photo(yoga_img, result.get("yoga_caption", f"🧘‍♀️ حرکت یوگای امروز: {result.get('yoga_name', yoga_eng)}"))
+        send_telegram_photo(
+            yoga_img,
+            result.get("yoga_caption", f"🧘‍♀️ حرکت یوگای امروز: {result.get('yoga_name', '')}"),
+        )
 
-    print("Sending YouTube monetization studio to Telegram...")
+    print("3/4 Sending YouTube strategy & SEO to Telegram...")
     send_telegram_message(result["youtube_monetization_message"])
+
+    print("4/4 Sending full conversational video script to Telegram...")
+    send_telegram_message(result.get("full_video_script_message", ""))
 
     if is_friday and result.get("friday_bonus_message"):
         send_telegram_message(result["friday_bonus_message"])
@@ -566,7 +545,7 @@ def main():
 
     save_history(history)
     append_to_archive(date_str, result, smart_status["label"])
-    print("Done! All messages, yoga photo, history, and content_bank.md updated.")
+    print("Done! All messages, accurate yoga photo, full script, and archive updated.")
 
 
 if __name__ == "__main__":
